@@ -1,0 +1,17 @@
+{
+  "version": "1.4.0",
+  "versionCode": 8,
+  "apkSize": 5510821,
+  "apkSha256": "bdeff02fdb3a543b0fbcc76e9060f079d7f16ea345c2ae95d10751f845f48b63",
+  "notesZh": "- 完整适配背面无剧透解析配图（explanationMedia）：题面不泄露，翻面后展示高清白底图解并支持双指缩放，同时修复导出 .apkg 共享配图去重\n- 升级解析与助记富文本排版：自动识别并彩色标签化 6 类助记武器（小故事 / 谐音梗 / 口诀 / 直觉秒懂 / 对比辨析 / 配图记忆），支持卡片检索预览与卡壳本快速看图\n- 新增「宣纸（Paper）」暖色护眼主题与精细交互动效，新增单选「即选即判」开关、选项乱序映射提示与今日待复习精确统计",
+  "notesEn": "- Full support for back-only non-spoiler explanationMedia diagrams with crisp framing, pinch-to-zoom lightbox, deduplicated .apkg export, and merge preservation\n- Rich mnemonic and explanation formatting with color-coded badges for 6 memory techniques, enhanced deck search preview, and Leech view quick image chips\n- Added warm Paper eye-care theme, refined animations, optional instant single-choice grading toggle, shuffled-option hint banner, and exact daily due counts",
+  "publishedAt": "2026-11-30T03:12:25.284Z",
+  "releasePageUrl": "https://github.com/nonuiucode/anki-forge-app/releases/tag/v1.4.0",
+  "downloadUrls": [
+    "https://ghfast.top/https://github.com/nonuiucode/anki-forge-app/releases/download/v1.4.0/Jiuji-AnkiForge-release.apk",
+    "https://gh-proxy.com/https://github.com/nonuiucode/anki-forge-app/releases/download/v1.4.0/Jiuji-AnkiForge-release.apk",
+    "https://ghproxy.net/https://github.com/nonuiucode/anki-forge-app/releases/download/v1.4.0/Jiuji-AnkiForge-release.apk",
+    "https://mirror.ghproxy.com/https://github.com/nonuiucode/anki-forge-app/releases/download/v1.4.0/Jiuji-AnkiForge-release.apk",
+    "https://github.com/nonuiucode/anki-forge-app/releases/download/v1.4.0/Jiuji-AnkiForge-release.apk"
+  ]
+}
