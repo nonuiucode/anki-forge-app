@@ -18,6 +18,7 @@ export type IconName =
   | 'x'
   | 'chevronLeft'
   | 'chevronRight'
+  | 'chevronDown'
   | 'arrowLeft'
   | 'check'
   | 'zap'
@@ -28,7 +29,11 @@ export type IconName =
   | 'minus'
   | 'plus'
   | 'refresh'
-  | 'externalLink';
+  | 'externalLink'
+  | 'undo'
+  | 'sliders'
+  | 'bookOpen'
+  | 'sparkles';
 
 const PATHS: Record<IconName, ReactNode> = {
   decks: (
@@ -122,6 +127,7 @@ const PATHS: Record<IconName, ReactNode> = {
   x: <path d="M18 6 6 18M6 6l12 12" />,
   chevronLeft: <path d="m15 18-6-6 6-6" />,
   chevronRight: <path d="m9 18 6-6-6-6" />,
+  chevronDown: <path d="m6 9 6 6 6-6" />,
   arrowLeft: (
     <>
       <path d="M19 12H5" />
@@ -172,6 +178,31 @@ const PATHS: Record<IconName, ReactNode> = {
       <path d="M14 4h6v6" />
       <path d="M10 14 20 4" />
       <path d="M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5" />
+    </>
+  ),
+  undo: (
+    <>
+      <path d="M9 14 4 9l5-5" />
+      <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
+    </>
+  ),
+  sliders: (
+    <>
+      <path d="M4 7h16M4 17h16" />
+      <circle cx="9" cy="7" r="2.5" fill="var(--bg-surface)" />
+      <circle cx="15" cy="17" r="2.5" fill="var(--bg-surface)" />
+    </>
+  ),
+  bookOpen: (
+    <>
+      <path d="M2 5.5A2.5 2.5 0 0 1 4.5 3H11v17H4.5A2.5 2.5 0 0 0 2 22V5.5Z" />
+      <path d="M22 5.5A2.5 2.5 0 0 0 19.5 3H13v17h6.5a2.5 2.5 0 0 1 2.5 2V5.5Z" />
+    </>
+  ),
+  sparkles: (
+    <>
+      <path d="m12 3 1.6 4.4L18 9l-4.4 1.6L12 15l-1.6-4.4L6 9l4.4-1.6Z" />
+      <path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8Z" />
     </>
   ),
 };

@@ -43,6 +43,7 @@ export interface StudyCard {
   sourceYears: string[];
   tags: string[];
   media: string[];
+  explanationMedia?: string[];
   fsrs: FSRSState;
   isLeech: boolean;
   createdAt: number;
@@ -68,12 +69,13 @@ export interface ReviewLogEntry {
 }
 
 export interface AppSettings {
-  theme: 'light' | 'dark' | 'system';
+  theme: 'light' | 'paper' | 'dark' | 'system';
   leechThreshold: number;
   dailyNewLimit: number;
   showIntervals: boolean;
   shuffleQuestions: boolean;
   shuffleOptions: boolean;
+  instantSingleMcq: boolean;
   reminderEnabled: boolean;
   reminderTime: string;
   smartDueReminder: boolean;

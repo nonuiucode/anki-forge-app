@@ -4,10 +4,14 @@ import {
   decideAutoMcqRating,
   evaluateMcq,
   extractOptionLetter,
+  formatShuffledAnswerMap,
   isMultiSelectMcq,
   parseAnswerLetters,
   prepareMcqOptions,
+  resolveCardAnswerSummary,
 } from '../mcq';
+import type { StudyCard } from '../../types';
+import { createInitialFSRS } from '../fsrs';
 
 const SAMPLE_OPTIONS = [
   'A. 左室高电压',
@@ -164,5 +168,44 @@ describe('MCQ multi-select helpers', () => {
     expect(unshuffled.shuffled).toBe(false);
     expect(unshuffled.answer).toBe('D');
     expect(unshuffled.options.map((o) => o.originalLetter)).toEqual(['A', 'B', 'C', 'D']);
+
+    expect(formatShuffledAnswerMap(unshuffled)).toBeNull();
+    const prepDiff = prepareMcqOptions(SAMPLE_OPTIONS, 'A', true, 'sess-42:ecg100-q068');
+    if (prepDiff.originalAnswer !== prepDiff.answer) {
+      expect(formatShuffledAnswerMap(prepDiff)).toContain('选项已乱序');
+      expect(formatShuffledAnswerMap(prepDiff)).toContain(prepDiff.originalAnswer);
+      expect(formatShuffledAnswerMap(prepDiff)).toContain(prepDiff.answer);
+    }
+
+    const sampleCard: StudyCard = {
+      guid: 'g1',
+      cardId: 'c1',
+      deckId: 'd1',
+      subdeck: '',
+      cardType: 'mcq',
+      conceptKey: 'k1',
+      front: '',
+      back: '',
+      stem: 'Q?',
+      options: SAMPLE_OPTIONS,
+      answer: 'BD',
+      text: '',
+      extra: '',
+      explanation: '',
+      mnemonic: '',
+      topic: '',
+      frequency: 1,
+      frequencyTier: 'high',
+      frequencyBadge: '',
+      sourceKind: 'past_exam',
+      sourceYears: [],
+      tags: [],
+      media: [],
+      fsrs: createInitialFSRS(),
+      isLeech: false,
+      createdAt: 0,
+      updatedAt: 0,
+    };
+    expect(resolveCardAnswerSummary(sampleCard)).toBe('B. QRS波群增宽；D. 心电轴左偏');
   });
 });

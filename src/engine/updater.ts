@@ -1,7 +1,7 @@
 import pkg from '../../package.json';
 
 export const FALLBACK_APP_VERSION = pkg.version;
-export const FALLBACK_APP_VERSION_CODE = 7;
+export const FALLBACK_APP_VERSION_CODE = 8;
 
 export const GITHUB_RELEASES_PAGE =
   'https://github.com/nonuiucode/anki-forge-app/releases/latest';

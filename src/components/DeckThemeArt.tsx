@@ -1,5 +1,7 @@
+export type ResolvedTheme = 'light' | 'paper' | 'dark';
+
 interface HeroCoverProps {
-  isDark: boolean;
+  themeMode: ResolvedTheme;
   totalCards: number;
   todayReviewed: number;
   dueTotal: number;
@@ -20,7 +22,7 @@ export function AppMark({ size = 28, className = '' }: { size?: number; classNam
   );
 }
 
-export function HeroCover({ isDark, totalCards, todayReviewed, dueTotal }: HeroCoverProps) {
+export function HeroCover({ themeMode, totalCards, todayReviewed, dueTotal }: HeroCoverProps) {
   const eyebrow = new Date().toLocaleDateString('zh-CN', {
     month: 'long',
     day: 'numeric',
@@ -30,14 +32,14 @@ export function HeroCover({ isDark, totalCards, todayReviewed, dueTotal }: HeroC
     totalCards === 0
       ? '导入一副卡片，开始今天的记忆'
       : dueTotal > 0
-        ? `还有 ${dueTotal} 张卡片等你翻开`
+        ? `今日还有 ${dueTotal} 张待翻开`
         : '今天的复习都完成了';
 
   return (
-    <section className={`hero-cover ${isDark ? 'is-dark' : 'is-light'}`} aria-label="今日概览">
+    <section className={`hero-cover is-${themeMode}`} aria-label="今日概览">
       <img
         className="hero-cover-img"
-        src={isDark ? './art/hero-dark.webp' : './art/hero-light.webp'}
+        src={themeMode === 'dark' ? './art/hero-dark.webp' : './art/hero-light.webp'}
         alt=""
         aria-hidden="true"
         decoding="async"

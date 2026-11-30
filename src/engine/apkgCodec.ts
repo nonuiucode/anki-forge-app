@@ -36,6 +36,8 @@ const CARD_CSS = `
 .ef-opt-list { display: flex; flex-direction: column; gap: 8px; }
 .ef-opt { padding: 9px 12px; border: 1px solid #cbd5e1; border-radius: 8px; background: #f8fafc; }
 .ef-box { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 14px; margin-top: 10px; font-size: 15px; }
+.ef-exp-media { margin-top: 10px; text-align: center; }
+.ef-exp-media img { max-width: 100%; height: auto; border-radius: 6px; }
 .ef-mnemonic { background: #fffbeb; border-left: 4px solid #f59e0b; border-radius: 8px; padding: 10px 14px; margin-top: 10px; font-size: 15px; color: #78350f; }
 .ef-footer { margin-top: 12px; font-size: 12px; color: #64748b; display: flex; justify-content: space-between; }
 .cloze { font-weight: 700; color: #2563eb; }
@@ -507,7 +509,15 @@ export async function importApkg(
               .filter(Boolean)
           : [];
         const cardId = (fields.CardID ?? '').trim() || `note-${guid}`;
-        const media = extractImgSrcs(rawVals);
+        const frontVals = [fields.Front, fields.Stem, fields.Text, fields.Options, fields.Media].filter(
+          (v): v is string => typeof v === 'string' && v.length > 0,
+        );
+        const backVals = [fields.Explanation, fields.Extra, fields.Mnemonic].filter(
+          (v): v is string => typeof v === 'string' && v.length > 0,
+        );
+        const media = extractImgSrcs(frontVals.length ? frontVals : rawVals.slice(0, 1));
+        const mediaSet = new Set(media);
+        const explanationMedia = extractImgSrcs(backVals).filter((m) => !mediaSet.has(m));
 
         const front = cardType === 'basic' ? htmlFieldToText(fields.Front ?? rawVals[0] ?? '') : '';
         const back = cardType === 'basic' ? htmlFieldToText(fields.Back ?? rawVals[1] ?? '') : '';
@@ -557,6 +567,7 @@ export async function importApkg(
           sourceYears,
           tags,
           media,
+          explanationMedia,
           fsrs,
           isLeech,
           createdAt: nowMs,
@@ -629,6 +640,8 @@ export function importDeckJson(
 
     const tags = Array.isArray(raw.tags) ? raw.tags.map((t) => String(t)) : [];
     const media = Array.isArray(raw.media) ? raw.media.map((m) => String(m)) : [];
+    const expMediaRaw = raw.explanation_media ?? raw.explanationMedia ?? raw.back_media;
+    const explanationMedia = Array.isArray(expMediaRaw) ? expMediaRaw.map((m) => String(m)) : [];
     const sourceYears = Array.isArray(raw.source_years ?? raw.sourceYears)
       ? ((raw.source_years ?? raw.sourceYears) as unknown[]).map((y) => String(y))
       : [];
@@ -666,6 +679,7 @@ export function importDeckJson(
       sourceYears,
       tags,
       media,
+      explanationMedia,
       fsrs,
       isLeech,
       createdAt: Number(raw.createdAt ?? nowMs),
@@ -697,6 +711,7 @@ export async function exportApkg(
   const allTags: Record<string, number> = {};
   const mediaManifest: Record<string, string> = {};
   const mediaZipEntries = new Map<string, Blob>();
+  const addedMediaNames = new Set<string>();
   let mediaCounter = 0;
 
   try {
@@ -736,7 +751,8 @@ export async function exportApkg(
 
       const mediaHtmlParts: string[] = [];
       for (const fname of c.media) {
-        if (!mediaZipEntries.has(fname) && mediaBlobs.has(fname)) {
+        if (!addedMediaNames.has(fname) && mediaBlobs.has(fname)) {
+          addedMediaNames.add(fname);
           const zKey = String(mediaCounter);
           mediaCounter += 1;
           mediaManifest[zKey] = fname;
@@ -745,6 +761,23 @@ export async function exportApkg(
         mediaHtmlParts.push(`<img src="${fname.replace(/"/g, '&quot;')}">`);
       }
       const mediaHtml = mediaHtmlParts.join('');
+
+      const expMediaHtmlParts: string[] = [];
+      for (const fname of c.explanationMedia ?? []) {
+        if (!addedMediaNames.has(fname) && mediaBlobs.has(fname)) {
+          addedMediaNames.add(fname);
+          const zKey = String(mediaCounter);
+          mediaCounter += 1;
+          mediaManifest[zKey] = fname;
+          mediaZipEntries.set(zKey, mediaBlobs.get(fname)!);
+        }
+        expMediaHtmlParts.push(`<img src="${fname.replace(/"/g, '&quot;')}">`);
+      }
+      const expMediaHtml = expMediaHtmlParts.length
+        ? `<div class="ef-exp-media">${expMediaHtmlParts.join('')}</div>`
+        : '';
+      const expWithMediaHtml = `${escapeFieldHtml(c.explanation)}${expMediaHtml}`;
+      const extraWithMediaHtml = `${escapeFieldHtml(c.extra || c.explanation)}${expMediaHtml}`;
       const yearsStr = escapeFieldHtml(c.sourceYears.join(', '));
       const badge = escapeFieldHtml(c.frequencyBadge);
       const topic = escapeFieldHtml(c.topic);
@@ -756,7 +789,7 @@ export async function exportApkg(
           escapeFieldHtml(c.stem),
           formatMcqOptionsHtml(c.options),
           escapeFieldHtml(c.answer),
-          escapeFieldHtml(c.explanation),
+          expWithMediaHtml,
           mnemonic,
           badge,
           yearsStr,
@@ -767,7 +800,7 @@ export async function exportApkg(
       } else if (c.cardType === 'cloze') {
         fldsList = [
           escapeFieldHtml(c.text),
-          escapeFieldHtml(c.extra || c.explanation),
+          extraWithMediaHtml,
           mnemonic,
           badge,
           yearsStr,
@@ -779,7 +812,7 @@ export async function exportApkg(
         fldsList = [
           escapeFieldHtml(c.front),
           escapeFieldHtml(c.back),
-          escapeFieldHtml(c.explanation),
+          expWithMediaHtml,
           mnemonic,
           badge,
           yearsStr,

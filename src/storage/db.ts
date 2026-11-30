@@ -16,6 +16,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   showIntervals: true,
   shuffleQuestions: true,
   shuffleOptions: true,
+  instantSingleMcq: true,
   reminderEnabled: false,
   reminderTime: '20:30',
   smartDueReminder: true,
@@ -195,6 +196,21 @@ export async function saveCardAndLog(card: StudyCard, log?: ReviewLogEntry): Pro
   }
 }
 
+export async function restoreCardAndDeleteLog(card: StudyCard, logId?: string): Promise<void> {
+  const db = await openDb();
+  try {
+    const stores = logId ? ['cards', 'reviewLogs'] : ['cards'];
+    const tx = db.transaction(stores, 'readwrite');
+    tx.objectStore('cards').put(card);
+    if (logId) {
+      tx.objectStore('reviewLogs').delete(logId);
+    }
+    await txDone(tx);
+  } finally {
+    db.close();
+  }
+}
+
 export async function upsertDeckImport(
   deckName: string,
   incomingCards: StudyCard[],
@@ -230,6 +246,10 @@ export async function upsertDeckImport(
           fsrs: existingCard.fsrs,
           isLeech: existingCard.isLeech || incoming.isLeech,
           mnemonic: incoming.mnemonic || existingCard.mnemonic,
+          explanationMedia:
+            incoming.explanationMedia && incoming.explanationMedia.length > 0
+              ? incoming.explanationMedia
+              : (existingCard.explanationMedia ?? []),
           tags: mergedTags,
           createdAt: existingCard.createdAt,
           updatedAt: nowMs,

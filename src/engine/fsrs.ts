@@ -1,4 +1,4 @@
-import type { CardState, FrequencyTier, FSRSState, Rating, StudyCard, StudyMode } from '../types';
+import type { CardState, FrequencyTier, FSRSState, Rating, ReviewLogEntry, StudyCard, StudyMode } from '../types';
 
 // Standard FSRS-5 default 19 parameters
 const W = [
@@ -371,4 +371,67 @@ export function computeExamPace(
   const daysLeft = Math.max(1, Math.ceil((targetMs - nowMs) / DAY_MS));
   const suggestedDaily = unmasteredCount === 0 ? 0 : Math.ceil(unmasteredCount / daysLeft);
   return { daysLeft, unmasteredCount, suggestedDaily };
+}
+
+export interface DeckTodayCounts {
+  total: number;
+  totalNew: number;
+  dueReview: number;
+  newStudiedToday: number;
+  remainingNewToday: number;
+  todayDue: number;
+  mastered: number;
+  learning: number;
+}
+
+export function computeDeckTodayCounts(
+  deckCards: StudyCard[],
+  logs: ReviewLogEntry[],
+  dailyNewLimit: number,
+  nowMs = Date.now(),
+): DeckTodayCounts {
+  const start = new Date(nowMs);
+  start.setHours(0, 0, 0, 0);
+  const startOfDay = start.getTime();
+
+  const cardGuidSet = new Set(deckCards.map((c) => c.guid));
+  const logSummary = new Map<string, { hasBeforeToday: boolean; hasToday: boolean }>();
+
+  for (const log of logs) {
+    if (!cardGuidSet.has(log.guid)) continue;
+    const prev = logSummary.get(log.guid) ?? { hasBeforeToday: false, hasToday: false };
+    if (log.reviewedAt < startOfDay) prev.hasBeforeToday = true;
+    else prev.hasToday = true;
+    logSummary.set(log.guid, prev);
+  }
+
+  let newStudiedToday = 0;
+  for (const entry of logSummary.values()) {
+    if (entry.hasToday && !entry.hasBeforeToday) {
+      newStudiedToday += 1;
+    }
+  }
+
+  const total = deckCards.length;
+  const totalNew = deckCards.filter((c) => c.fsrs.state === 'new').length;
+  const dueReview = deckCards.filter((c) => c.fsrs.state !== 'new' && c.fsrs.due <= nowMs).length;
+  const remainingNewToday = Math.max(0, Math.min(totalNew, dailyNewLimit - newStudiedToday));
+  const todayDue = dueReview + remainingNewToday;
+  const mastered = deckCards.filter(
+    (c) => c.fsrs.scheduledDays >= 7 || (c.fsrs.state === 'review' && c.fsrs.reps > 0),
+  ).length;
+  const learning = deckCards.filter(
+    (c) => c.fsrs.state === 'learning' || c.fsrs.state === 'relearning',
+  ).length;
+
+  return {
+    total,
+    totalNew,
+    dueReview,
+    newStudiedToday,
+    remainingNewToday,
+    todayDue,
+    mastered,
+    learning,
+  };
 }

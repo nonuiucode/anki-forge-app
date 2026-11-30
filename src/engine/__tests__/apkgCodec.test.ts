@@ -237,4 +237,56 @@ describe('Offline .apkg & deck.json codec', () => {
       await rm(tmpDir, { recursive: true, force: true }).catch(() => {});
     }
   });
+
+  it('separates front media and back-only explanationMedia cleanly across export, import, and deck.json', async () => {
+    const baseCard = makeCards()[0];
+    baseCard.explanationMedia = ['lv_zones_diagram.png'];
+    const mediaMap = new Map<string, Blob>([
+      ['acidosis.png', makeTestPngBlob()],
+      ['lv_zones_diagram.png', makeTestPngBlob()],
+    ]);
+
+    const apkgBytes = await exportApkg('Test::BackDiagrams', [baseCard], mediaMap);
+    const imported = await importApkg(apkgBytes);
+    expect(imported.cards).toHaveLength(1);
+    expect(imported.cards[0].media).toEqual(['acidosis.png']);
+    expect(imported.cards[0].explanationMedia).toEqual(['lv_zones_diagram.png']);
+    expect(imported.cards[0].explanation).toBe('原发性 PaCO2 潴留。');
+    expect(imported.mediaBlobs.has('lv_zones_diagram.png')).toBe(true);
+
+    const parsedJson = importDeckJson(
+      JSON.stringify({
+        deck_name: 'JsonBackDiagram',
+        cards: [
+          {
+            card_id: 'j-1',
+            front: 'Q?',
+            back: 'A',
+            media: ['q.png'],
+            explanation_media: ['exp.png'],
+            mnemonic: '【直觉秒懂】照镜子反看',
+          },
+        ],
+      }),
+    );
+    expect(parsedJson.cards[0].media).toEqual(['q.png']);
+    expect(parsedJson.cards[0].explanationMedia).toEqual(['exp.png']);
+  });
+
+  it('deduplicates shared explanationMedia files across multiple cards on exportApkg', async () => {
+    const cards = makeCards().slice(0, 2);
+    cards[0].explanationMedia = ['exp_shared.png'];
+    cards[1].explanationMedia = ['exp_shared.png'];
+    const mediaMap = new Map<string, Blob>([
+      ['acidosis.png', makeTestPngBlob()],
+      ['exp_shared.png', makeTestPngBlob()],
+    ]);
+
+    const apkgBytes = await exportApkg('Test::SharedExpMedia', cards, mediaMap);
+    const zip = await JSZip.loadAsync(apkgBytes);
+    const manifest = JSON.parse(await zip.file('media')!.async('string')) as Record<string, string>;
+    const values = Object.values(manifest);
+    expect(values.filter((v) => v === 'exp_shared.png')).toHaveLength(1);
+    expect(values.filter((v) => v === 'acidosis.png')).toHaveLength(1);
+  });
 });

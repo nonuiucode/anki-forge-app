@@ -4,12 +4,21 @@ import { previewIntervals } from '../engine/fsrs';
 import {
   decideAutoMcqRating,
   evaluateMcq,
+  formatShuffledAnswerMap,
   prepareMcqOptions,
 } from '../engine/mcq';
 import type { FrequencyTier, Rating, StudyCard, StudyMode } from '../types';
+import { ExplanationContent, ExplanationMediaGallery, MnemonicContent } from './CardRichBlocks';
+import { OptionPicker } from './Controls';
 import { AppMark } from './DeckThemeArt';
 import { Icon } from './Icons';
 import { ImageLightbox } from './ImageLightbox';
+
+interface RateResult {
+  label: string;
+  logId?: string;
+  updatedCard?: StudyCard;
+}
 
 interface StudyViewProps {
   deckName: string;
@@ -20,12 +29,15 @@ interface StudyViewProps {
   tierFilter: FrequencyTier | 'all';
   showIntervals: boolean;
   shuffleOptions: boolean;
+  instantSingleMcq: boolean;
   onChangeTierFilter: (tier: FrequencyTier | 'all') => void;
   onRateCard: (
     card: StudyCard,
     rating: Rating,
     elapsedMs: number,
-  ) => Promise<{ label: string }> | { label: string };
+    overridePrevLogId?: string,
+  ) => Promise<RateResult> | RateResult;
+  onUndoRateCard: (prevCard: StudyCard, logId?: string) => Promise<void> | void;
   onUpdateMnemonic: (card: StudyCard, mnemonic: string) => void;
   onExit: () => void;
 }
@@ -41,6 +53,9 @@ interface ArchivedRecord {
   rating: Rating;
   reason: string;
   intervalLabel: string;
+  elapsedMs: number;
+  preCard: StudyCard;
+  logId?: string;
 }
 
 interface SessionCardRecord {
@@ -75,6 +90,13 @@ function parseClozeSegments(raw: string): ClozePart[] {
   return parts;
 }
 
+const MANUAL_LABELS: Record<Rating, string> = {
+  1: '需重学 · 短期重测',
+  2: '稍难 · 巩固记忆',
+  3: '正常掌握',
+  4: '熟练掌握',
+};
+
 export function StudyView({
   deckName,
   sessionId,
@@ -84,16 +106,20 @@ export function StudyView({
   tierFilter,
   showIntervals,
   shuffleOptions,
+  instantSingleMcq,
   onChangeTierFilter,
   onRateCard,
+  onUndoRateCard,
   onUpdateMnemonic,
   onExit,
 }: StudyViewProps) {
   const [cursor, setCursor] = useState(0);
+  const [slideDir, setSlideDir] = useState<'next' | 'prev' | 'none'>('none');
   const [records, setRecords] = useState<Record<string, SessionCardRecord>>({});
   const [peekedBlanks, setPeekedBlanks] = useState<Set<number>>(new Set());
   const [editingMnemonic, setEditingMnemonic] = useState(false);
   const [mnemonicDraft, setMnemonicDraft] = useState('');
+  const [overrideOpen, setOverrideOpen] = useState(false);
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
   const [cardStartedAt, setCardStartedAt] = useState(() => Date.now());
   const [dragX, setDragX] = useState(0);
@@ -117,6 +143,7 @@ export function StudyView({
 
   useEffect(() => {
     setCursor(0);
+    setSlideDir('none');
     setRecords({});
     setDragX(0);
   }, [sessionId, mode, tierFilter]);
@@ -124,15 +151,17 @@ export function StudyView({
   useEffect(() => {
     setPeekedBlanks(new Set());
     setEditingMnemonic(false);
+    setOverrideOpen(false);
     setMnemonicDraft(card?.mnemonic ?? '');
     setCardStartedAt(Date.now());
     setDragX(0);
     touchRef.current = null;
-  }, [card?.guid, cursor]);
+    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+  }, [card?.guid, cursor, sessionId]);
 
   const intervals = useMemo(
-    () => (card ? previewIntervals(card.fsrs) : null),
-    [card?.guid, card?.fsrs.reps, card?.fsrs.lapses],
+    () => (card ? previewIntervals((currentRecord.archived?.preCard ?? card).fsrs) : null),
+    [card?.guid, card?.fsrs.reps, card?.fsrs.lapses, currentRecord.archived?.preCard],
   );
 
   const preparedMcq = useMemo(() => {
@@ -155,11 +184,18 @@ export function StudyView({
     return evaluateMcq(selectedSet, preparedMcq.answer, mcqDisplayTexts, revealed);
   }, [preparedMcq, selectedSet, mcqDisplayTexts, revealed]);
 
+  const shuffleHint = useMemo(
+    () => (preparedMcq ? formatShuffledAnswerMap(preparedMcq) : null),
+    [preparedMcq],
+  );
+
   const goPrev = () => {
+    setSlideDir('prev');
     setCursor((prev) => Math.max(0, prev - 1));
   };
 
   const goNext = () => {
+    setSlideDir('next');
     setCursor((prev) => Math.min(queue.length, prev + 1));
   };
 
@@ -168,6 +204,7 @@ export function StudyView({
     const prevRec = records[card.guid];
     if (prevRec?.revealed) return;
 
+    const preSnapshot = structuredClone(card);
     const pickedArr = [...picked].sort();
     const ev = evaluateMcq(picked, preparedMcq.answer, mcqDisplayTexts, true);
     const elapsedMs = Math.max(300, Date.now() - cardStartedAt);
@@ -195,12 +232,13 @@ export function StudyView({
           rating: decision.rating,
           reason: decision.reason,
           intervalLabel: fallbackLabel,
+          elapsedMs,
+          preCard: preSnapshot,
         },
       },
     }));
 
-    void Promise.resolve(onRateCard(card, decision.rating, elapsedMs)).then((res) => {
-      if (!res?.label) return;
+    void Promise.resolve(onRateCard(preSnapshot, decision.rating, elapsedMs)).then((res) => {
       setRecords((prev) => {
         const cur = prev[card.guid];
         if (!cur?.archived) return prev;
@@ -210,7 +248,8 @@ export function StudyView({
             ...cur,
             archived: {
               ...cur.archived,
-              intervalLabel: res.label,
+              intervalLabel: res?.label || cur.archived.intervalLabel,
+              logId: res?.logId ?? cur.archived.logId,
             },
           },
         };
@@ -220,14 +259,9 @@ export function StudyView({
 
   const handleManualRate = (rating: Rating) => {
     if (!card) return;
+    const preSnapshot = structuredClone(card);
     const elapsedMs = Math.max(300, Date.now() - cardStartedAt);
     const fallbackLabel = intervals ? intervals[rating].label : '已归档';
-    const labels: Record<Rating, string> = {
-      1: '需重学 · 短期重测',
-      2: '稍难 · 巩固记忆',
-      3: '正常掌握',
-      4: '熟练掌握',
-    };
 
     if (!currentRecord.archived) {
       setRecords((prev) => ({
@@ -237,13 +271,14 @@ export function StudyView({
           revealed: true,
           archived: {
             rating,
-            reason: labels[rating],
+            reason: MANUAL_LABELS[rating],
             intervalLabel: fallbackLabel,
+            elapsedMs,
+            preCard: preSnapshot,
           },
         },
       }));
-      void Promise.resolve(onRateCard(card, rating, elapsedMs)).then((res) => {
-        if (!res?.label) return;
+      void Promise.resolve(onRateCard(preSnapshot, rating, elapsedMs)).then((res) => {
         setRecords((prev) => {
           const cur = prev[card.guid];
           if (!cur?.archived) return prev;
@@ -251,13 +286,68 @@ export function StudyView({
             ...prev,
             [card.guid]: {
               ...cur,
-              archived: { ...cur.archived, intervalLabel: res.label },
+              archived: {
+                ...cur.archived,
+                intervalLabel: res?.label || cur.archived.intervalLabel,
+                logId: res?.logId ?? cur.archived.logId,
+              },
             },
           };
         });
       });
     }
     goNext();
+  };
+
+  const handleOverrideRating = (rating: Rating) => {
+    if (!card || !currentRecord.archived) return;
+    const arch = currentRecord.archived;
+    const base = arch.preCard;
+    const nextLabel = intervals ? intervals[rating].label : arch.intervalLabel;
+    const reason = `手动改判 · ${MANUAL_LABELS[rating]}`;
+
+    setOverrideOpen(false);
+    setRecords((prev) => ({
+      ...prev,
+      [card.guid]: {
+        ...(prev[card.guid] ?? { selectedOpts: [], revealed: true }),
+        archived: {
+          ...arch,
+          rating,
+          reason,
+          intervalLabel: nextLabel,
+        },
+      },
+    }));
+
+    void Promise.resolve(onRateCard(base, rating, arch.elapsedMs, arch.logId)).then((res) => {
+      setRecords((prev) => {
+        const cur = prev[card.guid];
+        if (!cur?.archived) return prev;
+        return {
+          ...prev,
+          [card.guid]: {
+            ...cur,
+            archived: {
+              ...cur.archived,
+              intervalLabel: res?.label || cur.archived.intervalLabel,
+              logId: res?.logId ?? cur.archived.logId,
+            },
+          },
+        };
+      });
+    });
+  };
+
+  const handleUndoCurrent = () => {
+    if (!card || !currentRecord.archived) return;
+    const { preCard, logId } = currentRecord.archived;
+    setOverrideOpen(false);
+    setRecords((prev) => ({
+      ...prev,
+      [card.guid]: { selectedOpts: [], revealed: false },
+    }));
+    void onUndoRateCard(preCard, logId);
   };
 
   const toggleMultiOption = (letter: string) => {
@@ -335,6 +425,8 @@ export function StudyView({
             e.preventDefault();
             if (mcqEval.isMulti) {
               toggleMultiOption(keyLetter);
+            } else if (instantSingleMcq) {
+              commitMcqReveal(new Set([keyLetter]));
             } else {
               selectSingleOption(keyLetter);
             }
@@ -355,6 +447,7 @@ export function StudyView({
   });
 
   const modeLabel = mode === 'sprint' ? '考前冲刺' : mode === 'leech' ? '卡壳攻坚' : 'FSRS 复习';
+  const shortMode = mode === 'sprint' ? '冲刺' : mode === 'leech' ? '攻坚' : 'FSRS';
 
   if (!card) {
     return (
@@ -383,20 +476,32 @@ export function StudyView({
   const resolvedMedia = card.media
     .map((mname) => ({ mname, src: mediaUrls.get(mname) }))
     .filter((item): item is { mname: string; src: string } => Boolean(item.src));
+  const hasExpMedia = (card.explanationMedia ?? []).some((mname) => Boolean(mediaUrls.get(mname)));
 
-  const mediaBlock = resolvedMedia.length > 0 ? (
-    <div className="media-figure">
-      {resolvedMedia.map(({ mname, src }) => (
-        <img
-          key={mname}
-          src={src}
-          alt={mname}
-          className="media-thumb"
-          onClick={() => setLightboxSrc(src)}
-        />
-      ))}
-    </div>
-  ) : null;
+  const mediaBlock =
+    resolvedMedia.length > 0 ? (
+      <div className="media-figure">
+        {resolvedMedia.map(({ mname, src }) => (
+          <button
+            key={mname}
+            type="button"
+            className="media-thumb-btn"
+            aria-label="点击放大查看附图"
+            onClick={() => setLightboxSrc(src)}
+          >
+            <img src={src} alt={mname} className="media-thumb" />
+            <span className="media-zoom-badge">
+              <Icon name="maximize" size={12} />
+              放大
+            </span>
+          </button>
+        ))}
+      </div>
+    ) : null;
+
+  const cardAnimClass =
+    slideDir === 'next' ? 'card-enter-next' : slideDir === 'prev' ? 'card-enter-prev' : '';
+  const dragOpacity = dragX !== 0 ? Math.max(0.84, 1 - Math.abs(dragX) / 560) : 1;
 
   return (
     <>
@@ -405,8 +510,9 @@ export function StudyView({
           <Icon name="arrowLeft" />
         </button>
         <div className="study-top-center">
-          <div className="study-mode">
-            {deckName} · {modeLabel}
+          <div className="study-deck-row">
+            <span className="study-deck-name">{deckName}</span>
+            <span className="study-mode-pill">{shortMode}</span>
           </div>
           <div className="study-count num-tab">
             {cursor + 1}
@@ -414,17 +520,19 @@ export function StudyView({
           </div>
         </div>
         {mode === 'sprint' ? (
-          <select
-            className="select-field is-pill"
-            aria-label="考点范围"
+          <OptionPicker<FrequencyTier | 'all'>
+            label="考点范围"
+            title="选择考前冲刺范围"
+            variant="pill"
             value={tierFilter}
-            onChange={(e) => onChangeTierFilter(e.target.value as FrequencyTier | 'all')}
-          >
-            <option value="all">全部考点</option>
-            <option value="high">仅高频必背</option>
-            <option value="medium">中频常考</option>
-            <option value="supplement">课件补充</option>
-          </select>
+            onChange={onChangeTierFilter}
+            options={[
+              { value: 'all', label: '全部考点', shortLabel: '全部' },
+              { value: 'high', label: '仅高频必背', shortLabel: '高频' },
+              { value: 'medium', label: '中频常考', shortLabel: '中频' },
+              { value: 'supplement', label: '课件补充', shortLabel: '补充' },
+            ]}
+          />
         ) : (
           <span className="study-top-spacer" aria-hidden="true" />
         )}
@@ -508,10 +616,15 @@ export function StudyView({
         )}
 
         <div
-          className="card-panel study-card"
+          key={`${sessionId}:${card.guid}:${cursor}`}
+          className={`card-panel study-card ${cardAnimClass}`.trim()}
           style={{
-            transform: dragX !== 0 ? `translateX(${dragX}px)` : undefined,
-            transition: dragX === 0 ? 'transform 0.18s ease-out' : 'none',
+            transform:
+              dragX !== 0
+                ? `translateX(${dragX}px) rotate(${(dragX * 0.015).toFixed(2)}deg)`
+                : undefined,
+            opacity: dragOpacity,
+            transition: dragX === 0 ? 'transform 0.2s var(--ease-out), opacity 0.2s ease' : 'none',
           }}
         >
           <div className="study-meta">
@@ -567,6 +680,8 @@ export function StudyView({
                         if (revealed) return;
                         if (mcqEval.isMulti) {
                           toggleMultiOption(letter);
+                        } else if (instantSingleMcq) {
+                          commitMcqReveal(new Set([letter]));
                         } else {
                           selectSingleOption(letter);
                         }
@@ -623,60 +738,8 @@ export function StudyView({
             </>
           )}
 
-          {!revealed ? (
-            <div className="reveal-zone">
-              {card.cardType === 'mcq' && mcqEval ? (
-                mcqEval.selectedLetters.length > 0 ? (
-                  <div className="reveal-actions">
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-lg grow"
-                      onClick={() => commitMcqReveal(selectedSet)}
-                    >
-                      提交判分（已选 {mcqEval.selectedLetters.join('')}）
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-subtle btn-lg"
-                      onClick={() =>
-                        setRecords((prev) => ({
-                          ...prev,
-                          [card.guid]: { selectedOpts: [], revealed: false },
-                        }))
-                      }
-                    >
-                      清空重选
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    className="btn btn-subtle btn-lg btn-block"
-                    onClick={() => commitMcqReveal(new Set())}
-                  >
-                    直接显示答案（未选择）
-                  </button>
-                )
-              ) : (
-                <button
-                  type="button"
-                  className="btn btn-primary btn-lg btn-block"
-                  onClick={() => {
-                    setRecords((prev) => ({
-                      ...prev,
-                      [card.guid]: {
-                        ...(prev[card.guid] ?? { selectedOpts: [], revealed: false }),
-                        revealed: true,
-                      },
-                    }));
-                  }}
-                >
-                  显示答案
-                </button>
-              )}
-            </div>
-          ) : (
-            <>
+          {revealed && (
+            <div className="reveal-enter">
               <hr className="study-divider" />
               {card.cardType === 'basic' && <div className="study-answer-box">{card.back}</div>}
               {card.cardType === 'mcq' && preparedMcq && mcqEval && (() => {
@@ -714,20 +777,65 @@ export function StudyView({
                   role="status"
                 >
                   <AppMark size={22} />
-                  <div className="archive-text">
+                  <div className="archive-text grow">
                     <strong>下次复习 · {currentRecord.archived.intervalLabel}</strong>
                     <span>{currentRecord.archived.reason}</span>
+                  </div>
+                  <div className="archive-actions">
+                    <button
+                      type="button"
+                      className="text-btn"
+                      onClick={() => setOverrideOpen((v) => !v)}
+                    >
+                      {overrideOpen ? '收起' : '改判'}
+                    </button>
+                    <button
+                      type="button"
+                      className="text-btn"
+                      aria-label="撤销本次作答"
+                      onClick={handleUndoCurrent}
+                    >
+                      <Icon name="undo" size={14} />
+                      撤销
+                    </button>
                   </div>
                 </div>
               )}
 
-              {card.explanation && (
+              {currentRecord.archived && overrideOpen && intervals && (
+                <div className="override-strip" role="group" aria-label="手动改判记忆评分">
+                  <button type="button" className="rate-btn rate-again" onClick={() => handleOverrideRating(1)}>
+                    <strong>重来</strong>
+                    {showIntervals && <span>{intervals[1].label}</span>}
+                  </button>
+                  <button type="button" className="rate-btn rate-hard" onClick={() => handleOverrideRating(2)}>
+                    <strong>困难</strong>
+                    {showIntervals && <span>{intervals[2].label}</span>}
+                  </button>
+                  <button type="button" className="rate-btn rate-good" onClick={() => handleOverrideRating(3)}>
+                    <strong>良好</strong>
+                    {showIntervals && <span>{intervals[3].label}</span>}
+                  </button>
+                  <button type="button" className="rate-btn rate-easy" onClick={() => handleOverrideRating(4)}>
+                    <strong>简单</strong>
+                    {showIntervals && <span>{intervals[4].label}</span>}
+                  </button>
+                </div>
+              )}
+
+              {(card.explanation || hasExpMedia) && (
                 <div className="study-info-box">
                   <div className="box-label">
                     <Icon name="info" size={14} />
                     解析 / 考点说明
                   </div>
-                  <div>{card.explanation}</div>
+                  {shuffleHint && <div className="shuffle-note">{shuffleHint}</div>}
+                  {card.explanation && <ExplanationContent text={card.explanation} />}
+                  <ExplanationMediaGallery
+                    files={card.explanationMedia}
+                    mediaUrls={mediaUrls}
+                    onOpenLightbox={setLightboxSrc}
+                  />
                 </div>
               )}
 
@@ -765,7 +873,7 @@ export function StudyView({
                     </button>
                   </div>
                 ) : card.mnemonic ? (
-                  <div>{card.mnemonic}</div>
+                  <MnemonicContent text={card.mnemonic} />
                 ) : (
                   <div className="box-empty">暂无助记</div>
                 )}
@@ -774,50 +882,105 @@ export function StudyView({
               {card.sourceYears.length > 0 && (
                 <div className="source-line">真题年份 / 来源：{card.sourceYears.join(', ')}</div>
               )}
-            </>
+            </div>
           )}
         </div>
       </div>
 
-      {revealed && card.cardType !== 'mcq' && !currentRecord.archived && intervals && (
-        <div className="rating-bar">
-          <button type="button" className="rate-btn rate-again" onClick={() => handleManualRate(1)}>
-            <strong>重来</strong>
-            {showIntervals && <span>{intervals[1].label}</span>}
+      <div className="study-dock">
+        {!revealed ? (
+          <div className="study-dock-primary">
+            {card.cardType === 'mcq' && mcqEval ? (
+              mcqEval.selectedLetters.length > 0 ? (
+                <div className="reveal-actions">
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-lg grow"
+                    onClick={() => commitMcqReveal(selectedSet)}
+                  >
+                    提交判分（已选 {mcqEval.selectedLetters.join('')}）
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-subtle btn-lg"
+                    onClick={() =>
+                      setRecords((prev) => ({
+                        ...prev,
+                        [card.guid]: { selectedOpts: [], revealed: false },
+                      }))
+                    }
+                  >
+                    清空
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-subtle btn-lg btn-block"
+                  onClick={() => commitMcqReveal(new Set())}
+                >
+                  直接显示答案（未选择）
+                </button>
+              )
+            ) : (
+              <button
+                type="button"
+                className="btn btn-primary btn-lg btn-block"
+                onClick={() => {
+                  setRecords((prev) => ({
+                    ...prev,
+                    [card.guid]: {
+                      ...(prev[card.guid] ?? { selectedOpts: [], revealed: false }),
+                      revealed: true,
+                    },
+                  }));
+                }}
+              >
+                显示答案
+              </button>
+            )}
+          </div>
+        ) : card.cardType !== 'mcq' && !currentRecord.archived && intervals ? (
+          <div className="rating-bar is-docked">
+            <button type="button" className="rate-btn rate-again" onClick={() => handleManualRate(1)}>
+              <strong>重来</strong>
+              {showIntervals && <span>{intervals[1].label}</span>}
+            </button>
+            <button type="button" className="rate-btn rate-hard" onClick={() => handleManualRate(2)}>
+              <strong>困难</strong>
+              {showIntervals && <span>{intervals[2].label}</span>}
+            </button>
+            <button type="button" className="rate-btn rate-good" onClick={() => handleManualRate(3)}>
+              <strong>良好</strong>
+              {showIntervals && <span>{intervals[3].label}</span>}
+            </button>
+            <button type="button" className="rate-btn rate-easy" onClick={() => handleManualRate(4)}>
+              <strong>简单</strong>
+              {showIntervals && <span>{intervals[4].label}</span>}
+            </button>
+          </div>
+        ) : null}
+
+        <div className="study-nav-bar">
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost"
+            disabled={cursor === 0}
+            onClick={goPrev}
+          >
+            <Icon name="chevronLeft" size={18} />
+            上一题
           </button>
-          <button type="button" className="rate-btn rate-hard" onClick={() => handleManualRate(2)}>
-            <strong>困难</strong>
-            {showIntervals && <span>{intervals[2].label}</span>}
-          </button>
-          <button type="button" className="rate-btn rate-good" onClick={() => handleManualRate(3)}>
-            <strong>良好</strong>
-            {showIntervals && <span>{intervals[3].label}</span>}
-          </button>
-          <button type="button" className="rate-btn rate-easy" onClick={() => handleManualRate(4)}>
-            <strong>简单</strong>
-            {showIntervals && <span>{intervals[4].label}</span>}
+          <span className="study-nav-tip">左滑下一题</span>
+          <button
+            type="button"
+            className={`btn btn-sm ${revealed && (card.cardType === 'mcq' || currentRecord.archived) ? 'btn-primary' : 'btn-ghost'}`}
+            onClick={goNext}
+          >
+            {cursor + 1 >= queue.length ? '完成本轮' : '下一题'}
+            <Icon name={cursor + 1 >= queue.length ? 'check' : 'chevronRight'} size={18} />
           </button>
         </div>
-      )}
-
-      <div className="study-nav-bar">
-        <button
-          type="button"
-          className="btn btn-sm btn-ghost"
-          disabled={cursor === 0}
-          onClick={goPrev}
-        >
-          <Icon name="chevronLeft" size={18} />
-          上一题
-        </button>
-        <button
-          type="button"
-          className="btn btn-sm btn-ghost"
-          onClick={goNext}
-        >
-          {cursor + 1 >= queue.length ? '完成本轮' : '下一题'}
-          <Icon name={cursor + 1 >= queue.length ? 'check' : 'chevronRight'} size={18} />
-        </button>
       </div>
 
       {lightboxSrc && (

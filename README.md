@@ -16,10 +16,11 @@
   - **Native Review Reminders**: Daily scheduled Android notifications summarizing due/leech/new cards plus quiet-hour-aware FSRS due reminders that survive device reboots.
 - **Touch Swipe Navigation, Pinch-to-Zoom Lightbox & UI Redesign**:
   - Horizontal touch swipe left/right between previous and next cards with vertical-scroll protection and per-session answer preservation (swiping back never double-logs reviews).
-  - Unified select-then-submit interaction for both single-choice and X-type multi-select MCQs (preventing accidental mis-taps, with per-option correct/missed/wrong breakdown and stem-first diagram placement), plus per-blank peekable Cloze deletions.
+  - Unified select-then-submit interaction for both single-choice and X-type multi-select MCQs (with an optional instant single-choice toggle, per-option breakdown, shuffled-option letter hint, and stem-first diagram placement), plus per-blank peekable Cloze deletions.
+  - **Back-Only Non-Spoiler Explanation Media & Rich Mnemonic Formatting**: Full compatibility with `anki-exam-forge v1.2.0` `explanation_media`—diagrams render only after flipping with crisp white framing, pinch-to-zoom lightbox, deduplicated `.apkg` export, and rich color-coded mnemonic badges across Study, Deck Preview, and Leech views.
   - Native-feel full-screen diagram lightbox supporting two-finger pinch-to-zoom (`1×–5×`) anchored at finger midpoint, boundary-clamped panning, double-tap `1× ↔ 2.5×` zoom, vertical drag-down dismiss, and desktop wheel/drag controls.
   - In-app update checker at the bottom of Stats querying multi-mirror CDN/proxy endpoints (works cleanly without VPN in Mainland China), verifying APK SHA-256 checksums, and launching in-place overwrite installation.
-  - Understated UI redesign & polish across light/dark eye-care themes, custom switches and segmented controls, 90-day review heatmap, and frequency-tier mastery meters.
+  - Comprehensive UI redesign across three eye-care themes (**Light**, warm **Paper**, and **Dark**), refined animations, custom switches and segmented controls, 90-day review heatmap, and accurate daily due counters.
 
 ## Cloud APK Compilation (GitHub Actions)
 

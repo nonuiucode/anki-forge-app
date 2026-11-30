@@ -1,4 +1,4 @@
-import type { Rating } from '../types';
+import type { Rating, StudyCard } from '../types';
 
 export type McqOptionState = 'idle' | 'selected' | 'correct' | 'missed' | 'wrong';
 
@@ -247,4 +247,33 @@ export function prepareMcqOptions(
     originalAnswer,
     shuffled: true,
   };
+}
+
+export function formatShuffledAnswerMap(prepared: PreparedMcq): string | null {
+  if (!prepared.shuffled) return null;
+  if (prepared.originalAnswer !== prepared.answer) {
+    return `选项已乱序 · 原答案 ${prepared.originalAnswer} → 本次 ${prepared.answer}`;
+  }
+  const anyMoved = prepared.options.some((o) => o.displayLetter !== o.originalLetter);
+  if (anyMoved) {
+    return '选项已乱序 · 解析字母请以当前选项为准';
+  }
+  return null;
+}
+
+export function resolveCardAnswerSummary(card: StudyCard): string {
+  if (card.cardType === 'mcq') {
+    const letters = parseAnswerLetters(card.answer, card.options);
+    if (letters.length > 0 && card.options.length > 0) {
+      const optionMap = new Map<string, string>();
+      for (const opt of card.options) {
+        const { letter, body } = stripOptionPrefix(opt);
+        optionMap.set(letter, `${letter}. ${body}`);
+      }
+      const matched = letters.map((l) => optionMap.get(l) ?? l);
+      return matched.join('；');
+    }
+    return card.answer || card.back || card.extra || '';
+  }
+  return card.back || card.answer || card.extra || '';
 }

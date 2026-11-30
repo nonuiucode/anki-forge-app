@@ -2,13 +2,14 @@ import { describe, expect, it } from 'vitest';
 
 import {
   buildStudyQueue,
+  computeDeckTodayCounts,
   computeExamPace,
   createInitialFSRS,
   previewIntervals,
   scheduleCard,
   scheduleCardWithPreview,
 } from '../fsrs';
-import type { StudyCard } from '../../types';
+import type { ReviewLogEntry, StudyCard } from '../../types';
 
 function makeCard(overrides: Partial<StudyCard> = {}): StudyCard {
   const now = 1_700_000_000_000;
@@ -150,5 +151,36 @@ describe('FSRS-5 scheduler & queue prioritization', () => {
     const rated = scheduleCardWithPreview(cards[0], 3, now, 3);
     expect(rated.card.fsrs.state).toBe('review');
     expect(rated.label).toContain('天');
+  });
+
+  it('decrements remainingNewToday and todayDue after studying a new card today', () => {
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+    const noon = startOfToday.getTime() + 12 * 3600_000;
+    const yesterday = startOfToday.getTime() - 6 * 3600_000;
+
+    const c1 = scheduleCard(makeCard({ guid: 'g1', cardId: 'c1' }), 3, noon, 3);
+    const c2 = makeCard({ guid: 'g2', cardId: 'c2' });
+    const c3 = scheduleCard(makeCard({ guid: 'g3', cardId: 'c3' }), 1, noon, 3); // due now (5 min after noon)
+    const c4 = scheduleCard(makeCard({ guid: 'g4', cardId: 'c4' }), 3, yesterday, 3);
+
+    const logs: ReviewLogEntry[] = [
+      { id: 'l1', guid: 'g1', deckId: 'deck-1', rating: 3, elapsedMs: 3000, reviewedAt: noon },
+      { id: 'l3', guid: 'g3', deckId: 'deck-1', rating: 1, elapsedMs: 3000, reviewedAt: noon },
+      { id: 'l4-old', guid: 'g4', deckId: 'deck-1', rating: 3, elapsedMs: 3000, reviewedAt: yesterday },
+      { id: 'l4-new', guid: 'g4', deckId: 'deck-1', rating: 3, elapsedMs: 3000, reviewedAt: noon },
+    ];
+
+    const counts = computeDeckTodayCounts([c1, c2, c3, c4], logs, 30, noon + 10 * 60_000);
+    expect(counts.newStudiedToday).toBe(2); // g1 & g3 had only today logs; g4 had yesterday log
+    expect(counts.totalNew).toBe(1); // c2
+    expect(counts.remainingNewToday).toBe(1);
+    expect(counts.dueReview).toBe(1); // c3 due after 5min
+    expect(counts.todayDue).toBe(2);
+
+    // When dailyNewLimit is small (2), studying 2 new cards today brings remainingNewToday to 0
+    const capped = computeDeckTodayCounts([c1, c2, c3, c4], logs, 2, noon + 10 * 60_000);
+    expect(capped.remainingNewToday).toBe(0);
+    expect(capped.todayDue).toBe(1);
   });
 });

@@ -1,13 +1,13 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { DecksView } from './components/DecksView';
-import { AppMark } from './components/DeckThemeArt';
+import { AppMark, type ResolvedTheme } from './components/DeckThemeArt';
 import { Icon } from './components/Icons';
 import { LeechView } from './components/LeechView';
 import { StatsView } from './components/StatsView';
 import { StudyView } from './components/StudyView';
 import { exportApkg, exportLeechJson, importApkg, importDeckJson } from './engine/apkgCodec';
-import { buildStudyQueue, scheduleCardWithPreview } from './engine/fsrs';
+import { buildStudyQueue, computeDeckTodayCounts, scheduleCardWithPreview } from './engine/fsrs';
 import { buildReminderPayload } from './engine/reminder';
 import {
   checkReminderPermission,
@@ -30,6 +30,7 @@ import {
   loadDeckMedia,
   loadReviewLogs,
   loadSettings,
+  restoreCardAndDeleteLog,
   saveCardAndLog,
   saveDeckRecord,
   saveSettings,
@@ -46,13 +47,29 @@ import type {
 } from './types';
 
 type TabKey = 'decks' | 'study' | 'leech' | 'stats';
+type TabDir = 'left' | 'right' | 'none';
+
+const TAB_ORDER: Record<TabKey, number> = {
+  decks: 0,
+  study: 1,
+  leech: 2,
+  stats: 3,
+};
 
 function isZipMagic(bytes: Uint8Array): boolean {
   return bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04;
 }
 
 export function App() {
+  const globalImportRef = useRef<HTMLInputElement | null>(null);
   const [tab, setTab] = useState<TabKey>('decks');
+  const [tabDir, setTabDir] = useState<TabDir>('none');
+  const [statsSubTab, setStatsSubTab] = useState<'overview' | 'settings'>('overview');
+  const [launchDone, setLaunchDone] = useState(() =>
+    typeof window !== 'undefined' &&
+    window.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
+  );
+
   const [decks, setDecks] = useState<DeckRecord[]>([]);
   const [cards, setCards] = useState<StudyCard[]>([]);
   const [logs, setLogs] = useState<ReviewLogEntry[]>([]);
@@ -76,10 +93,34 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    if (launchDone) return undefined;
+    const t = setTimeout(() => setLaunchDone(true), 520);
+    return () => clearTimeout(t);
+  }, [launchDone]);
+
+  useEffect(() => {
     if (!toast) return undefined;
     const timer = setTimeout(() => setToast(null), 4500);
     return () => clearTimeout(timer);
   }, [toast]);
+
+  const navigateTab = useCallback(
+    (next: TabKey, opts?: { statsSection?: 'overview' | 'settings' }) => {
+      if (opts?.statsSection) setStatsSubTab(opts.statsSection);
+      if (next !== tab) {
+        setTabDir(TAB_ORDER[next] > TAB_ORDER[tab] ? 'left' : 'right');
+        setTab(next);
+      } else {
+        setTabDir('none');
+      }
+      window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+    },
+    [tab],
+  );
+
+  useEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+  }, [tab, sessionId]);
 
   const refreshAll = useCallback(async () => {
     const [dList, cList, rLogs, appSet, mediaMap] = await Promise.all([
@@ -108,19 +149,29 @@ export function App() {
     void refreshAll();
   }, [refreshAll]);
 
+  const resolvedTheme: ResolvedTheme = useMemo(() => {
+    if (settings.theme === 'paper') return 'paper';
+    if (settings.theme === 'dark') return 'dark';
+    if (settings.theme === 'light') return 'light';
+    return systemDark ? 'dark' : 'light';
+  }, [settings.theme, systemDark]);
+
   useEffect(() => {
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
-    const applyTheme = () => {
-      setSystemDark(mq.matches);
-      const dark = settings.theme === 'dark' || (settings.theme === 'system' && mq.matches);
-      document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
-      const meta = document.querySelector('meta[name="theme-color"]');
-      if (meta) meta.setAttribute('content', dark ? '#060E1C' : '#F3F6F9');
-    };
-    applyTheme();
-    mq.addEventListener('change', applyTheme);
-    return () => mq.removeEventListener('change', applyTheme);
-  }, [settings.theme]);
+    const onChange = () => setSystemDark(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', resolvedTheme);
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) {
+      const color =
+        resolvedTheme === 'dark' ? '#060E1C' : resolvedTheme === 'paper' ? '#F7F2E8' : '#F3F6F9';
+      meta.setAttribute('content', color);
+    }
+  }, [resolvedTheme]);
 
   const ingestFileBytes = useCallback(
     async (filename: string, bytes: Uint8Array) => {
@@ -193,38 +244,63 @@ export function App() {
   }, [refreshAll, showToast]);
 
   const startStudySession = useCallback(
-    (deckId: string, mode: StudyMode, overrideTier: FrequencyTier | 'all' = 'all') => {
+    (
+      deckId: string,
+      mode: StudyMode,
+      overrideTier: FrequencyTier | 'all' = 'all',
+      focusGuid?: string,
+    ) => {
+      const nowMs = Date.now();
       const deckCards = cards.filter((c) => c.deckId === deckId);
-      const q = buildStudyQueue(deckCards, mode, {
-        dailyNewLimit: settings.dailyNewLimit,
+      const counts = computeDeckTodayCounts(deckCards, logs, settings.dailyNewLimit, nowMs);
+      const effectiveNewLimit = mode === 'fsrs' ? counts.remainingNewToday : settings.dailyNewLimit;
+      let q = buildStudyQueue(deckCards, mode, {
+        nowMs,
+        dailyNewLimit: effectiveNewLimit,
         tierFilter: overrideTier,
         leechThreshold: settings.leechThreshold,
         shuffle: settings.shuffleQuestions,
-        seed: Date.now(),
+        seed: nowMs,
       });
+      if (focusGuid) {
+        const focused = deckCards.find((c) => c.guid === focusGuid);
+        if (focused) {
+          q = [focused, ...q.filter((c) => c.guid !== focusGuid)];
+        }
+      }
       setActiveDeckId(deckId);
       setStudyMode(mode);
       setTierFilter(overrideTier);
       setSessionId((prev) => prev + 1);
       setSessionQueue(q);
-      setTab('study');
+      navigateTab('study');
     },
-    [cards, settings.dailyNewLimit, settings.leechThreshold, settings.shuffleQuestions],
+    [
+      cards,
+      logs,
+      navigateTab,
+      settings.dailyNewLimit,
+      settings.leechThreshold,
+      settings.shuffleQuestions,
+    ],
   );
 
   const handleChangeTierFilter = useCallback(
     (nextTier: FrequencyTier | 'all') => {
       setTierFilter(nextTier);
       if (activeDeckId) {
+        const nowMs = Date.now();
         const deckCards = cards.filter((c) => c.deckId === activeDeckId);
+        const counts = computeDeckTodayCounts(deckCards, logs, settings.dailyNewLimit, nowMs);
         setSessionId((prev) => prev + 1);
         setSessionQueue(
           buildStudyQueue(deckCards, studyMode, {
-            dailyNewLimit: settings.dailyNewLimit,
+            nowMs,
+            dailyNewLimit: studyMode === 'fsrs' ? counts.remainingNewToday : settings.dailyNewLimit,
             tierFilter: nextTier,
             leechThreshold: settings.leechThreshold,
             shuffle: settings.shuffleQuestions,
-            seed: Date.now(),
+            seed: nowMs,
           }),
         );
       }
@@ -232,6 +308,7 @@ export function App() {
     [
       activeDeckId,
       cards,
+      logs,
       studyMode,
       settings.dailyNewLimit,
       settings.leechThreshold,
@@ -240,29 +317,53 @@ export function App() {
   );
 
   const handleRateCard = useCallback(
-    async (card: StudyCard, rating: Rating, elapsedMs: number): Promise<{ label: string }> => {
+    async (
+      baseCard: StudyCard,
+      rating: Rating,
+      elapsedMs: number,
+      overridePrevLogId?: string,
+    ): Promise<{ label: string; logId: string; updatedCard: StudyCard }> => {
       const nowMs = Date.now();
       const { card: updated, label } = scheduleCardWithPreview(
-        card,
+        baseCard,
         rating,
         nowMs,
         settings.leechThreshold,
       );
       const log: ReviewLogEntry = {
-        id: `${nowMs}-${card.guid}`,
-        guid: card.guid,
-        deckId: card.deckId,
+        id: `${nowMs}-${Math.random().toString(36).slice(2, 7)}-${baseCard.guid}`,
+        guid: baseCard.guid,
+        deckId: baseCard.deckId,
         rating,
         elapsedMs,
         reviewedAt: nowMs,
       };
       setCards((prev) => prev.map((c) => (c.guid === updated.guid ? updated : c)));
       setSessionQueue((prev) => prev.map((c) => (c.guid === updated.guid ? updated : c)));
-      setLogs((prev) => [...prev, log]);
+      setLogs((prev) => [
+        ...(overridePrevLogId ? prev.filter((l) => l.id !== overridePrevLogId) : prev),
+        log,
+      ]);
+      if (overridePrevLogId) {
+        await restoreCardAndDeleteLog(baseCard, overridePrevLogId);
+      }
       await saveCardAndLog(updated, log);
-      return { label };
+      return { label, logId: log.id, updatedCard: updated };
     },
     [settings.leechThreshold],
+  );
+
+  const handleUndoRateCard = useCallback(
+    async (prevCard: StudyCard, logId?: string) => {
+      setCards((prev) => prev.map((c) => (c.guid === prevCard.guid ? prevCard : c)));
+      setSessionQueue((prev) => prev.map((c) => (c.guid === prevCard.guid ? prevCard : c)));
+      if (logId) {
+        setLogs((prev) => prev.filter((l) => l.id !== logId));
+      }
+      await restoreCardAndDeleteLog(prevCard, logId);
+      showToast('已撤销本次评分');
+    },
+    [showToast],
   );
 
   const handleUpdateMnemonic = useCallback(
@@ -434,11 +535,29 @@ export function App() {
     return logs.filter((l) => l.reviewedAt >= cutoff).length;
   }, [logs]);
 
-  const isDark = settings.theme === 'dark' || (settings.theme === 'system' && systemDark);
+  const cycleTheme = () => {
+    const nextMap: Record<ResolvedTheme, AppSettings['theme']> = {
+      light: 'paper',
+      paper: 'dark',
+      dark: 'light',
+    };
+    const next = nextMap[resolvedTheme];
+    const nameMap: Record<'light' | 'paper' | 'dark', string> = {
+      light: '晴海',
+      paper: '暖纸护眼',
+      dark: '深海夜览',
+    };
+    void handleUpdateSettings({ ...settings, theme: next });
+    showToast(`主题：${nameMap[next as 'light' | 'paper' | 'dark']}`);
+  };
+
+  const themeIcon = resolvedTheme === 'paper' ? 'bookOpen' : resolvedTheme === 'dark' ? 'moon' : 'sun';
+  const nextThemeTitle =
+    resolvedTheme === 'light' ? '切到暖纸护眼' : resolvedTheme === 'paper' ? '切到深海夜览' : '切到晴海白';
 
   return (
     <div
-      className="app-shell"
+      className={`app-shell${tab === 'study' ? ' is-studying' : ''}`}
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
         e.preventDefault();
@@ -447,17 +566,51 @@ export function App() {
         }
       }}
     >
+      {!launchDone && (
+        <div className="launch-veil" aria-hidden="true">
+          <div className="launch-badge">
+            <AppMark size={52} />
+            <div className="launch-name">玖记</div>
+          </div>
+        </div>
+      )}
+
+      <input
+        ref={globalImportRef}
+        type="file"
+        accept=".apkg,.json,application/octet-stream,application/zip,application/json"
+        multiple
+        style={{ display: 'none' }}
+        onChange={(e) => {
+          if (e.target.files && e.target.files.length > 0) {
+            void handleImportFiles(e.target.files);
+            e.target.value = '';
+          }
+        }}
+      />
+
       <header className="top-bar">
         <div className="top-brand">
           <AppMark size={28} />
           <h1 className="top-title">玖记</h1>
         </div>
         <div className="top-actions">
+          {tab === 'decks' && (
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="导入卡片包"
+              title="导入 .apkg / deck.json"
+              onClick={() => globalImportRef.current?.click()}
+            >
+              <Icon name="plus" size={20} />
+            </button>
+          )}
           <button
             type="button"
             className={`chip-btn${settings.reminderEnabled ? ' is-active' : ''}`}
-            aria-label={settings.reminderEnabled ? `复习提醒 ${settings.reminderTime}` : '复习提醒未开启'}
-            onClick={() => setTab('stats')}
+            aria-label={settings.reminderEnabled ? `复习提醒 ${settings.reminderTime}` : '复习提醒与设置'}
+            onClick={() => navigateTab('stats', { statsSection: 'settings' })}
           >
             <Icon name="bell" size={16} />
             <span>{settings.reminderEnabled ? settings.reminderTime : '提醒'}</span>
@@ -465,16 +618,11 @@ export function App() {
           <button
             type="button"
             className="icon-btn"
-            aria-label={isDark ? '切换到晴海' : '切换到深海'}
-            title={isDark ? '晴海' : '深海'}
-            onClick={() =>
-              void handleUpdateSettings({
-                ...settings,
-                theme: isDark ? 'light' : 'dark',
-              })
-            }
+            aria-label={nextThemeTitle}
+            title={nextThemeTitle}
+            onClick={cycleTheme}
           >
-            <Icon name={isDark ? 'sun' : 'moon'} />
+            <Icon name={themeIcon} size={19} />
           </button>
         </div>
       </header>
@@ -486,140 +634,158 @@ export function App() {
       )}
 
       <main className="page-body">
-        {tab === 'decks' && (
-          <DecksView
-            decks={decks}
-            cards={cards}
-            dailyNewLimit={settings.dailyNewLimit}
-            todayReviewed={todayReviewed}
-            shuffleQuestions={settings.shuffleQuestions}
-            shuffleOptions={settings.shuffleOptions}
-            onToggleShuffleQuestions={() =>
-              void handleUpdateSettings({
-                ...settings,
-                shuffleQuestions: !settings.shuffleQuestions,
-              })
-            }
-            onToggleShuffleOptions={() =>
-              void handleUpdateSettings({
-                ...settings,
-                shuffleOptions: !settings.shuffleOptions,
-              })
-            }
-            onImportFiles={(f) => void handleImportFiles(f)}
-            onLoadDemo={() => void handleLoadDemo()}
-            onStartStudy={(id, mode) => startStudySession(id, mode)}
-            onExportApkg={(d) => void handleExportApkg(d)}
-            onUpdateExamDate={(d, dt) => void handleUpdateExamDate(d, dt)}
-            onDeleteDeck={(d) => void handleDeleteDeck(d)}
-            isDark={isDark}
-          />
-        )}
+        <div key={tab} className={`page-stage dir-${tabDir}`}>
+          {tab === 'decks' && (
+            <DecksView
+              decks={decks}
+              cards={cards}
+              logs={logs}
+              mediaUrls={mediaUrls}
+              dailyNewLimit={settings.dailyNewLimit}
+              todayReviewed={todayReviewed}
+              shuffleQuestions={settings.shuffleQuestions}
+              shuffleOptions={settings.shuffleOptions}
+              instantSingleMcq={settings.instantSingleMcq}
+              onToggleShuffleQuestions={() =>
+                void handleUpdateSettings({
+                  ...settings,
+                  shuffleQuestions: !settings.shuffleQuestions,
+                })
+              }
+              onToggleShuffleOptions={() =>
+                void handleUpdateSettings({
+                  ...settings,
+                  shuffleOptions: !settings.shuffleOptions,
+                })
+              }
+              onToggleInstantSingleMcq={() =>
+                void handleUpdateSettings({
+                  ...settings,
+                  instantSingleMcq: !settings.instantSingleMcq,
+                })
+              }
+              onOpenImport={() => globalImportRef.current?.click()}
+              onLoadDemo={() => void handleLoadDemo()}
+              onStartStudy={(id, mode, focusGuid) => startStudySession(id, mode, 'all', focusGuid)}
+              onExportApkg={(d) => void handleExportApkg(d)}
+              onUpdateExamDate={(d, dt) => void handleUpdateExamDate(d, dt)}
+              onDeleteDeck={(d) => void handleDeleteDeck(d)}
+              onUpdateMnemonic={(c, mn) => void handleUpdateMnemonic(c, mn)}
+              themeMode={resolvedTheme}
+            />
+          )}
 
-        {tab === 'study' && (
-          <StudyView
-            deckName={activeDeck?.name ?? '复习'}
-            sessionId={sessionId}
-            mode={studyMode}
-            queue={sessionQueue}
-            mediaUrls={mediaUrls}
-            tierFilter={tierFilter}
-            showIntervals={settings.showIntervals}
-            shuffleOptions={settings.shuffleOptions}
-            onChangeTierFilter={handleChangeTierFilter}
-            onRateCard={(c, r, ms) => handleRateCard(c, r, ms)}
-            onUpdateMnemonic={(c, mn) => void handleUpdateMnemonic(c, mn)}
-            onExit={() => setTab('decks')}
-          />
-        )}
+          {tab === 'study' && (
+            <StudyView
+              deckName={activeDeck?.name ?? '复习'}
+              sessionId={sessionId}
+              mode={studyMode}
+              queue={sessionQueue}
+              mediaUrls={mediaUrls}
+              tierFilter={tierFilter}
+              showIntervals={settings.showIntervals}
+              shuffleOptions={settings.shuffleOptions}
+              instantSingleMcq={settings.instantSingleMcq}
+              onChangeTierFilter={handleChangeTierFilter}
+              onRateCard={(c, r, ms, prevLogId) => handleRateCard(c, r, ms, prevLogId)}
+              onUndoRateCard={(prevCard, logId) => handleUndoRateCard(prevCard, logId)}
+              onUpdateMnemonic={(c, mn) => void handleUpdateMnemonic(c, mn)}
+              onExit={() => navigateTab('decks')}
+            />
+          )}
 
-        {tab === 'leech' && (
-          <LeechView
-            decks={decks}
-            cards={cards}
-            leechThreshold={settings.leechThreshold}
-            onStartLeechStudy={(id) => startStudySession(id, 'leech')}
-            onExportLeechJson={(name, lc) => void handleExportLeechJson(name, lc)}
-            onExportApkg={(d) => void handleExportApkg(d)}
-            onUpdateMnemonic={(c, mn) => void handleUpdateMnemonic(c, mn)}
-          />
-        )}
+          {tab === 'leech' && (
+            <LeechView
+              decks={decks}
+              cards={cards}
+              mediaUrls={mediaUrls}
+              leechThreshold={settings.leechThreshold}
+              onStartLeechStudy={(id) => startStudySession(id, 'leech')}
+              onExportLeechJson={(name, lc) => void handleExportLeechJson(name, lc)}
+              onExportApkg={(d) => void handleExportApkg(d)}
+              onUpdateMnemonic={(c, mn) => void handleUpdateMnemonic(c, mn)}
+            />
+          )}
 
-        {tab === 'stats' && (
-          <StatsView
-            cards={cards}
-            logs={logs}
-            settings={settings}
-            reminderPayload={reminderPayload}
-            onUpdateSettings={(s) => void handleUpdateSettings(s)}
-            onToggleReminder={(en) => void handleToggleReminder(en)}
-            onTestReminder={() => void handleTestReminder()}
-            onExportBackup={() => void handleExportBackup()}
-            onImportBackup={(f) => void handleImportBackup(f)}
-            needsBackgroundPermission={needsBackgroundPermission}
-            onRequestBackgroundPermission={() => void handleRequestBackgroundPermission()}
-            onShowToast={showToast}
-          />
-        )}
+          {tab === 'stats' && (
+            <StatsView
+              subTab={statsSubTab}
+              onChangeSubTab={setStatsSubTab}
+              cards={cards}
+              logs={logs}
+              settings={settings}
+              reminderPayload={reminderPayload}
+              onUpdateSettings={(s) => void handleUpdateSettings(s)}
+              onToggleReminder={(en) => void handleToggleReminder(en)}
+              onTestReminder={() => void handleTestReminder()}
+              onExportBackup={() => void handleExportBackup()}
+              onImportBackup={(f) => void handleImportBackup(f)}
+              needsBackgroundPermission={needsBackgroundPermission}
+              onRequestBackgroundPermission={() => void handleRequestBackgroundPermission()}
+              onShowToast={showToast}
+            />
+          )}
+        </div>
       </main>
 
-      <nav className="bottom-nav" aria-label="主导航">
-        <div className="bottom-nav-inner">
-          <button
-            type="button"
-            className={`nav-item ${tab === 'decks' ? 'active' : ''}`}
-            aria-current={tab === 'decks' ? 'page' : undefined}
-            onClick={() => setTab('decks')}
-          >
-            <span className="nav-pill">
-              <Icon name="decks" strokeWidth={tab === 'decks' ? 2 : 1.75} />
-            </span>
-            <span>牌组</span>
-          </button>
-          <button
-            type="button"
-            className={`nav-item ${tab === 'study' ? 'active' : ''}`}
-            aria-current={tab === 'study' ? 'page' : undefined}
-            onClick={() => {
-              if (sessionQueue.length > 0) {
-                setTab('study');
-              } else if (activeDeck) {
-                startStudySession(activeDeck.id, 'fsrs');
-              } else {
-                setTab('decks');
-                showToast('请先导入或选择一个牌组');
-              }
-            }}
-          >
-            <span className="nav-pill">
-              <Icon name="study" strokeWidth={tab === 'study' ? 2 : 1.75} />
-            </span>
-            <span>复习</span>
-          </button>
-          <button
-            type="button"
-            className={`nav-item ${tab === 'leech' ? 'active' : ''}`}
-            aria-current={tab === 'leech' ? 'page' : undefined}
-            onClick={() => setTab('leech')}
-          >
-            <span className="nav-pill">
-              <Icon name="target" strokeWidth={tab === 'leech' ? 2 : 1.75} />
-            </span>
-            <span>卡壳本</span>
-          </button>
-          <button
-            type="button"
-            className={`nav-item ${tab === 'stats' ? 'active' : ''}`}
-            aria-current={tab === 'stats' ? 'page' : undefined}
-            onClick={() => setTab('stats')}
-          >
-            <span className="nav-pill">
-              <Icon name="stats" strokeWidth={tab === 'stats' ? 2 : 1.75} />
-            </span>
-            <span>统计</span>
-          </button>
-        </div>
-      </nav>
+      {tab !== 'study' && (
+        <nav className="bottom-nav" aria-label="主导航">
+          <div className="bottom-nav-inner">
+            <button
+              type="button"
+              className={`nav-item ${tab === 'decks' ? 'active' : ''}`}
+              aria-current={tab === 'decks' ? 'page' : undefined}
+              onClick={() => navigateTab('decks')}
+            >
+              <span className="nav-pill">
+                <Icon name="decks" strokeWidth={tab === 'decks' ? 2 : 1.75} />
+              </span>
+              <span>牌组</span>
+            </button>
+            <button
+              type="button"
+              className="nav-item"
+              onClick={() => {
+                if (sessionQueue.length > 0) {
+                  navigateTab('study');
+                } else if (activeDeck) {
+                  startStudySession(activeDeck.id, 'fsrs');
+                } else {
+                  navigateTab('decks');
+                  showToast('请先导入或选择一个牌组');
+                }
+              }}
+            >
+              <span className="nav-pill">
+                <Icon name="study" strokeWidth={1.75} />
+              </span>
+              <span>复习</span>
+            </button>
+            <button
+              type="button"
+              className={`nav-item ${tab === 'leech' ? 'active' : ''}`}
+              aria-current={tab === 'leech' ? 'page' : undefined}
+              onClick={() => navigateTab('leech')}
+            >
+              <span className="nav-pill">
+                <Icon name="target" strokeWidth={tab === 'leech' ? 2 : 1.75} />
+              </span>
+              <span>卡壳本</span>
+            </button>
+            <button
+              type="button"
+              className={`nav-item ${tab === 'stats' ? 'active' : ''}`}
+              aria-current={tab === 'stats' ? 'page' : undefined}
+              onClick={() => navigateTab('stats')}
+            >
+              <span className="nav-pill">
+                <Icon name="stats" strokeWidth={tab === 'stats' ? 2 : 1.75} />
+              </span>
+              <span>统计</span>
+            </button>
+          </div>
+        </nav>
+      )}
     </div>
   );
 }
