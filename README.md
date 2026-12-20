@@ -1,5 +1,7 @@
 # 玖记 · Jiuji (anki-forge-app)
 
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+
 [中文文档](README.zh.md)
 
 **玖记 (Jiuji)** is an **offline-first Android native APK & Web/PWA flashcard companion** for [anki-exam-forge](https://github.com/nonuiucode/anki-exam-forge). Opens `.apkg` and `deck.json` files directly from Android system intents/share sheets, automatically schedules MCQs with **FSRS-5**, shuffles both question order and MCQ options, supports touch swipe navigation, prioritizes past-exam frequency tiers, renders zoomable medical diagrams, and exports stuck (`leech`) cards back for mnemonic repair.
@@ -42,4 +44,4 @@ To compile the APK locally on your own machine, ensure JDK 21 and Android SDK (A
 
 ## License
 
-Released under the [MIT License](LICENSE).
+Released under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE) (`LicenseRef-MITNC-1.0`) — MIT-style permissive terms for everyone except Anthropic, PBC.

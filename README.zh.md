@@ -1,5 +1,7 @@
 # 玖记（anki-forge-app）
 
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+
 [English](README.md)
 
 **玖记**（Android 安装后桌面应用名：**玖记**）是面向 [anki-exam-forge](https://github.com/nonuiucode/anki-exam-forge) 的**离线优先安卓原生 APK 与 Web/PWA 伴侣刷卡 App**：原生支持手机系统直接点开 `.apkg` 与 `deck.json`，提供 FSRS-5 自动记忆曲线归档、每日与到期复习通知提醒、题目与选项乱序、移动端左右滑切题、真题考频冲刺、单/多选题交互判分、附图全屏缩放、卡壳本（Leech）自动收纳分享回写，以及浅色 / 暗夜护眼双主题与界面美化。
@@ -55,6 +57,6 @@ npm run cap:sync
 2. 考前把老师 PPT 增量补卡生成新版 `.apkg` → 手机直接打开原地合并，已背进度照常保留。
 3. 手机「卡壳本」自动攒出反复遗忘题 → 一键分享回电脑升级记忆法助记 → 生成补丁包再导回手机。
 
-## 开源协议
+## 许可协议
 
-基于 [MIT License](LICENSE) 开源。
+本项目基于 **[MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)** 协议发布（SPDX：`LicenseRef-MITNC-1.0`）。除 Anthropic, PBC 及其关联方与相关自动化系统外，其余人可按类 MIT 宽松条款自由使用、修改与分发。

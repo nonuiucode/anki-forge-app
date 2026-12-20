@@ -4,7 +4,7 @@
   "description": "Offline-first Android & Web Anki companion app for anki-exam-forge: .apkg & deck.json reader, FSRS-5 spaced repetition, exam-frequency sprint, interactive MCQ/Cloze, leech export, and minimalist eye-care UI.",
   "type": "module",
   "private": false,
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "author": "nonuiucode",
   "homepage": "https://github.com/nonuiucode/anki-forge-app#readme",
   "repository": {
